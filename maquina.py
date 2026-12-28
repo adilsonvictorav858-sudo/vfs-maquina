@@ -26,9 +26,28 @@ from core import orquestrador as O
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
-# categoria por pasta. MOZ/PRT usa "Schengen " (com espaço) e "LONG".
-# (ago/prt usava "SCH"; muda aqui conforme a rota do config.json)
-CATEGORIAS = {"schengen": "Schengen ", "nacional": "LONG"}
+# Mapas de categorias por rota (schengen vs nacional). Default em uso só se
+# o config.json não especificar via "categorias".
+#   moz/prt → Schengen=" Schengen ", Nacional="LONG"
+#   ago/prt → Schengen="0001",       Nacional="PLLS"
+CATEGORIAS_DEFAULT = {
+    "moz/prt": {"schengen": "Schengen ", "nacional": "LONG"},
+    "ago/prt": {"schengen": "0001", "nacional": "PLLS"},
+}
+
+
+def categorias_para(base):
+    """Devolve o mapa {pasta_cat: codigo_vfs} a usar conforme o config."""
+    # 1) se o config.json tem um "categorias" explícito, usa esse
+    if isinstance(base.get("categorias"), dict):
+        return dict(base["categorias"])
+    # 2) senão, deriva da rota
+    rota = base.get("route") or f"{base.get('countrycode','')}/en/{base.get('missioncode','')}"
+    # rota pode ser "moz/en/prt" ou "ago/en/prt"; chave = "<country>/<mission>"
+    cc = base.get("countrycode") or rota.split("/")[0]
+    mc = base.get("missioncode") or rota.split("/")[-1]
+    chave = f"{cc}/{mc}"
+    return dict(CATEGORIAS_DEFAULT.get(chave, {"schengen": "Schengen ", "nacional": "LONG"}))
 
 
 def carregar_json(nome):
@@ -79,7 +98,9 @@ def main():
         print("   Cria:  passaportes/schengen/<cliente>/passaporte.png (+ face.mp4 ou face.jpg)")
         return
 
-    fila = F.Fila(pasta, CATEGORIAS, estado_path=os.path.join(AQUI, "estado.json"))
+    categorias = categorias_para(base)
+    print(f"🗂  categorias para a rota {base.get('countrycode','?')}/{base.get('missioncode','?')}: {categorias}")
+    fila = F.Fila(pasta, categorias, estado_path=os.path.join(AQUI, "estado.json"))
     # max_tentativas = pelo menos 1 por cada conta + 50% de margem (p/ caras alternativas)
     _mt = max(8, int(len(contas) * 1.5))
     avisos = fila.carregar(max_tentativas=_mt)
