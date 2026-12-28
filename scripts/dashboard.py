@@ -4,6 +4,8 @@
 Lê /tmp/vfs_dash.json (gravado pelo core/dash.py) e serve uma página HTML
 que mostra em tempo real: contas, clientes, log, métricas.
 
+Também arranca/para a máquina via botões /api/iniciar e /api/parar.
+
 Uso:
   python3 scripts/dashboard.py            # servidor em :8888
   python3 scripts/dashboard.py --porta 9000
@@ -11,10 +13,72 @@ Uso:
 Abrir no browser:
   http://<IP_DO_SERVIDOR>:8888/
 """
-import os, sys, json, time, argparse
+import os, sys, json, time, argparse, subprocess, signal, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ESTADO_PATH = "/tmp/vfs_dash.json"
+PID_PATH = "/tmp/vfs_maquina.pid"
+LOG_PATH = "/tmp/vfs_maquina.log"
+AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# processo da máquina a correr (ou None)
+_PROC = {"handle": None, "iniciado": 0}
+
+
+def _maquina_a_correr():
+    """Verifica se a máquina está a correr (pelo PID guardado)."""
+    try:
+        with open(PID_PATH, "r") as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)   # verifica se existe
+        return pid
+    except Exception:
+        return None
+
+
+def _iniciar_maquina(max_sim, facial, sem_facial):
+    """Arranca o processo maquina.py em background. Grava PID."""
+    pid = _maquina_a_correr()
+    if pid:
+        return {"ok": False, "erro": f"já está a correr (PID {pid})"}
+    args = [sys.executable, "-u", os.path.join(AQUI, "maquina.py"),
+            "--max", str(max_sim), "--facial", str(facial)]
+    if sem_facial:
+        args.append("--sem-facial")
+    env = os.environ.copy()
+    env["DISPLAY"] = ":99"
+    env["PYTHONPATH"] = AQUI
+    # limpar estado para arranque limpo
+    try: os.remove(os.path.join(AQUI, "estado.json"))
+    except Exception: pass
+    fout = open(LOG_PATH, "w")
+    proc = subprocess.Popen(args, cwd=AQUI, env=env,
+                            stdout=fout, stderr=subprocess.STDOUT,
+                            start_new_session=True)
+    with open(PID_PATH, "w") as f:
+        f.write(str(proc.pid))
+    _PROC["handle"] = proc
+    _PROC["iniciado"] = time.time()
+    return {"ok": True, "pid": proc.pid}
+
+
+def _parar_maquina():
+    """Mata o processo da máquina (grupo inteiro para apanhar filhos)."""
+    pid = _maquina_a_correr()
+    if not pid:
+        return {"ok": False, "erro": "não estava a correr"}
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+        time.sleep(2)
+        try: os.killpg(os.getpgid(pid), signal.SIGKILL)
+        except Exception: pass
+    except Exception as e:
+        # fallback simples
+        try: os.kill(pid, signal.SIGTERM)
+        except Exception: pass
+    try: os.remove(PID_PATH)
+    except Exception: pass
+    return {"ok": True}
 
 PAGINA = """<!doctype html>
 <html lang="pt">
@@ -59,11 +123,30 @@ PAGINA = """<!doctype html>
   small { color:#888; font-size:11px; }
   .msg { color:#aaa; font-size:12px; margin-top:2px; }
   @media (max-width:980px) { .grid { grid-template-columns:1fr; } .m-row { grid-template-columns:repeat(2,1fr); } }
+  .controles { background:#1a1a22; border:1px solid #2a2a35; border-radius:8px; padding:12px 16px; margin-bottom:16px; display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+  .controles label { color:#aaa; font-size:13px; display:flex; align-items:center; gap:6px; }
+  .controles input[type=number] { background:#0e0e12; color:#fff; border:1px solid #2a2a35; border-radius:4px; padding:5px 8px; font-size:14px; }
+  .controles .bt { padding:8px 16px; border:0; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; }
+  .controles .bt.go { background:#2a6a2a; color:#fff; }
+  .controles .bt.go:hover { background:#3a7a3a; }
+  .controles .bt.stop { background:#6a2a2a; color:#fff; }
+  .controles .bt.stop:hover { background:#7a3a3a; }
+  .controles .bt:disabled { background:#2a2a35; color:#555; cursor:not-allowed; }
+  #estado_maq.rodando { color:#5c5; }
+  #estado_maq.parada { color:#888; }
 </style>
 </head>
 <body>
 <h1>🏭 Máquina VFS — Painel ao vivo</h1>
-<div class="sub">Actualiza a cada 2s · <span id="ping"></span></div>
+<div class="sub">Actualiza a cada 2s · <span id="ping"></span> · <span id="estado_maq"></span></div>
+
+<div class="controles">
+  <label>Agentes máx: <input type="number" id="in_max" value="1" min="1" max="200" style="width:70px"></label>
+  <label>Faciais paralelos: <input type="number" id="in_facial" value="1" min="1" max="30" style="width:70px"></label>
+  <label><input type="checkbox" id="in_semfacial"> sem facial (teste)</label>
+  <button id="btn_iniciar" class="bt go">▶ Iniciar máquina</button>
+  <button id="btn_parar" class="bt stop" disabled>⏸ Parar</button>
+</div>
 
 <div class="m-row">
   <div class="m ok"><div class="v" id="m_feitos">0</div><div class="l">Marcações feitas</div></div>
@@ -124,6 +207,21 @@ async function tick() {
     const r = await fetch("/api/estado");
     const d = await r.json();
     document.getElementById("ping").textContent = new Date().toLocaleTimeString();
+    // estado da máquina (botões)
+    const em = document.getElementById("estado_maq");
+    const btg = document.getElementById("btn_iniciar");
+    const bts = document.getElementById("btn_parar");
+    if (d.maquina_pid) {
+      em.textContent = "● a correr (PID " + d.maquina_pid + ")";
+      em.className = "rodando";
+      btg.disabled = true;
+      bts.disabled = false;
+    } else {
+      em.textContent = "○ parada";
+      em.className = "parada";
+      btg.disabled = false;
+      bts.disabled = true;
+    }
     document.getElementById("m_feitos").textContent = d.metricas?.feitos || 0;
     document.getElementById("m_curso").textContent = d.metricas?.em_curso || 0;
     document.getElementById("m_falhou").textContent = d.metricas?.falhou || 0;
@@ -186,6 +284,23 @@ function escapeHtml(s) {
 }
 tick();
 setInterval(tick, 2000);
+
+document.getElementById("btn_iniciar").onclick = async () => {
+  const body = {
+    max: parseInt(document.getElementById("in_max").value) || 1,
+    facial: parseInt(document.getElementById("in_facial").value) || 1,
+    sem_facial: document.getElementById("in_semfacial").checked,
+  };
+  const r = await fetch("/api/iniciar", {method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body)});
+  const d = await r.json();
+  if (!d.ok) alert("Erro: " + (d.erro || "não arrancou"));
+};
+document.getElementById("btn_parar").onclick = async () => {
+  if (!confirm("Parar a máquina?")) return;
+  const r = await fetch("/api/parar", {method:"POST", headers:{"content-type":"application/json"}, body:"{}"});
+  const d = await r.json();
+  if (!d.ok) alert("Erro: " + (d.erro || "não parou"));
+};
 </script>
 </body>
 </html>"""
@@ -193,25 +308,48 @@ setInterval(tick, 2000);
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a, **k): pass
+
+    def _json(self, code, dados):
+        body = json.dumps(dados).encode("utf-8")
+        self.send_response(code)
+        self.send_header("content-type", "application/json; charset=utf-8")
+        self.send_header("cache-control", "no-cache")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         if self.path.startswith("/api/estado"):
             try:
                 with open(ESTADO_PATH, "r", encoding="utf-8") as f:
-                    body = f.read()
+                    dados = json.load(f)
             except Exception:
-                body = json.dumps({"iniciado": time.time(), "agora": time.time(),
-                                   "metricas": {}, "contas": {}, "clientes": {}, "log": []})
-            self.send_response(200)
-            self.send_header("content-type", "application/json; charset=utf-8")
-            self.send_header("cache-control", "no-cache")
-            self.end_headers()
-            self.wfile.write(body.encode("utf-8"))
+                dados = {"iniciado": time.time(), "agora": time.time(),
+                         "metricas": {}, "contas": {}, "clientes": {}, "log": []}
+            dados["maquina_pid"] = _maquina_a_correr()
+            self._json(200, dados)
             return
         # página
         self.send_response(200)
         self.send_header("content-type", "text/html; charset=utf-8")
         self.end_headers()
         self.wfile.write(PAGINA.encode("utf-8"))
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length", "0") or 0)
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+        except Exception:
+            body = {}
+        if self.path == "/api/iniciar":
+            res = _iniciar_maquina(
+                max_sim=int(body.get("max", 1)),
+                facial=int(body.get("facial", 1)),
+                sem_facial=bool(body.get("sem_facial", False)),
+            )
+            return self._json(200 if res["ok"] else 400, res)
+        if self.path == "/api/parar":
+            return self._json(200, _parar_maquina())
+        self._json(404, {"erro": "não encontrado"})
 
 
 def main():
