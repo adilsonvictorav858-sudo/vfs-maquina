@@ -18,6 +18,7 @@ import asyncio
 import time
 
 from . import vfs, fluxo, agendar as AG
+from .dash import DASH
 
 
 class Governador:
@@ -69,6 +70,27 @@ def _por_no_banco(nome, segundos, log):
     _BANCO[nome] = time.time() + segundos
     mins = segundos // 60
     log(f"[{nome}] 🏦 BANCO por {mins} min (conta descansa)")
+    DASH.banco(nome, segundos)
+
+
+def _fase_de(msg: str) -> str:
+    """Deriva a fase actual a partir do texto da mensagem (para o dashboard)."""
+    m = (msg or "").lower()
+    if "1º post" in m or "1° post" in m: return "login: 1º POST"
+    if "2º post" in m or "2° post" in m: return "login: 2º POST"
+    if "otp" in m and "recebido" in m: return "OTP recebido"
+    if "otp" in m and ("espera" in m or "email" in m): return "esperar OTP"
+    if "ocr" in m: return "OCR"
+    if "urn" in m: return "URN"
+    if "ipaddress" in m: return "proxy ok"
+    if "applicants" in m: return "applicants"
+    if "a lançar chrome" in m or "lançar chrome" in m: return "facial: Chrome"
+    if "veredicto" in m: return "facial: SDK"
+    if "aprovado" in m or "aprovou" in m: return "facial: APROVADO"
+    if "negou" in m or "denied" in m: return "facial: DENIED"
+    if "página servida" in m: return "facial: preparar"
+    if "calendar" in m or "slot" in m or "timeslot" in m: return "agendar"
+    return ""
 
 
 async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
@@ -76,11 +98,13 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
     login_res = None
     feitos = 0
     pegou_algum = False
+    DASH.conta_fase(nome, "idle")
     while True:
         job = await fila.pegar()
         if job is None:
             break  # sem mais trabalho pendente
         pegou_algum = True
+        DASH.cliente_estado(job.id, "em_curso", conta=nome, tentativas=job.tentativas)
 
         async with gov.sem:                       # governador de ritmo
             await gov.arrancar()
@@ -92,11 +116,17 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
                     if espera > 0:
                         log(f"[{nome}] 🏦 no banco ({espera//60} min restantes) — devolvo {job.id}")
                         await fila.devolver(job, f"banco: {espera}s")
+                        DASH.cliente_estado(job.id, "pendente")
                         await asyncio.sleep(min(espera, 60))   # dorme no máx 1 min, depois reavalia
                         continue
                     log(f"[{nome}] 🔑 login…")
-                    login_res = await asyncio.to_thread(vfs.login, conta_cfg,
-                                                        lambda m: log(f"[{nome}] {m}"))
+                    DASH.conta_fase(nome, "login", cliente=job.id)
+                    def _hook_login(m, _n=nome, _j=job.id):
+                        log(f"[{_n}] {m}")
+                        f = _fase_de(m)
+                        if f:
+                            DASH.conta_fase(_n, f, cliente=_j, msg=str(m)[:160])
+                    login_res = await asyncio.to_thread(vfs.login, conta_cfg, _hook_login)
                     if not login_res.get("ok"):
                         err = login_res.get("erro", "?")
                         etapa = login_res.get("etapa", "?")
@@ -122,8 +152,13 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
 
                 # 1) preparar (application -> upload/OCR -> applicants)
                 log(f"[{nome}] ▶ {job.id}")
-                prep = await asyncio.to_thread(fluxo.preparar, login_res, conta_cfg, job,
-                                               lambda m: log(f"[{nome}] {m}"))
+                DASH.conta_fase(nome, "preparar", cliente=job.id)
+                def _hook_prep(m, _n=nome, _j=job.id):
+                    log(f"[{_n}] {m}")
+                    f = _fase_de(m)
+                    if f:
+                        DASH.conta_fase(_n, f, cliente=_j, msg=str(m)[:160])
+                prep = await asyncio.to_thread(fluxo.preparar, login_res, conta_cfg, job, _hook_prep)
                 if not prep["ok"]:
                     cl = prep["classe"]
                     if cl == "ja_agendado":
@@ -150,17 +185,29 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
                 if not opts.get("sem_facial"):
                     if facial_fn is None:
                         await fila.devolver(job, "facial não configurado", fatal=True); continue
-                    fac = await facial_fn(login_res, conta_cfg, prep, job, lambda m: log(f"[{nome}] {m}"))
+                    DASH.conta_fase(nome, "facial", cliente=job.id)
+                    def _hook_facial(m, _n=nome, _j=job.id):
+                        log(f"[{_n}] {m}")
+                        f = _fase_de(m)
+                        if f:
+                            DASH.conta_fase(_n, f, cliente=_j, msg=str(m)[:160])
+                    fac = await facial_fn(login_res, conta_cfg, prep, job, _hook_facial)
                     if not fac.get("ok"):
-                        # facial recusado: pode ser a cara; marca fatal só se esgotou as caras
+                        DASH.cliente_estado(job.id, "pendente", erro="facial: " + fac.get("erro", "?"))
                         await fila.devolver(job, "facial: " + fac.get("erro", "?"), fatal=fac.get("fatal", False))
                         continue
 
                 # 3) agendar (calendar -> timeslot -> schedule -> EMIS)
-                res = await asyncio.to_thread(AG.agendar, login_res, conta_cfg, prep,
-                                              lambda m: log(f"[{nome}] {m}"))
+                DASH.conta_fase(nome, "agendar", cliente=job.id)
+                def _hook_ag(m, _n=nome, _j=job.id):
+                    log(f"[{_n}] {m}")
+                    f = _fase_de(m)
+                    if f:
+                        DASH.conta_fase(_n, f, cliente=_j, msg=str(m)[:160])
+                res = await asyncio.to_thread(AG.agendar, login_res, conta_cfg, prep, _hook_ag)
                 if res["ok"]:
                     await fila.concluir(job, res)
+                    DASH.cliente_estado(job.id, "feito", resultado=res)
                     feitos += 1
                     log(f"[{nome}] 🎉 FEITO {job.id} · {res.get('data')} {res.get('hora')} · ref {res.get('requestRefNo') or '(email)'}")
                 else:

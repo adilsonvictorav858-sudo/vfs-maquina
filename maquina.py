@@ -134,8 +134,13 @@ def main():
             return
 
     opts = {"sem_facial": sem_facial, "max_simultaneos": max_sim, "intervalo_arranque": 0.4}
+    # log dual: stdout + DASH
+    from core.dash import DASH
+    def _log(m):
+        print(m)
+        DASH.log(m)
     try:
-        asyncio.run(O.correr(contas, fila, facial_fn=facial_fn, opts=opts, log=print))
+        asyncio.run(O.correr(contas, fila, facial_fn=facial_fn, opts=opts, log=_log))
     except KeyboardInterrupt:
         print("\n⏹ parado pelo utilizador. O estado ficou gravado (estado.json) — podes retomar.")
 
