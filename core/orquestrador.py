@@ -38,6 +38,39 @@ class Governador:
                 await asyncio.sleep(espera)
 
 
+# ── BANCO DE CONTAS ──────────────────────────────────────────────────────────
+# Quando uma conta devolve 429 ou "Repeated Delay", vai para o banco por N min.
+# Durante esse tempo, o agente da conta dorme e não tenta mais logins; o cliente
+# que ela ia processar volta à fila para outra conta pegar. Depois do tempo, a
+# conta volta à roda automaticamente.
+_BANCO = {}  # nome -> timestamp (quando pode voltar)
+
+def _tempo_banco(erro: str) -> int:
+    """Devolve segundos de banco conforme o erro. 0 = não vai para o banco."""
+    e = (erro or "").lower()
+    if "429002" in e or "cloudflare" in e:
+        return 1800    # 30 min — IP/conta rate-limited duro
+    if "429001" in e:
+        return 3600    # 1h — conta esgotou
+    if "repeated delay" in e or "code\":11" in e or "code\":12" in e:
+        return 900     # 15 min — OTP pedido muito recente
+    if "429" in e:
+        return 600     # 10 min — outro 429
+    return 0
+
+def _no_banco(nome):
+    fim = _BANCO.get(nome, 0)
+    agora = time.time()
+    if fim > agora:
+        return int(fim - agora)
+    return 0
+
+def _por_no_banco(nome, segundos, log):
+    _BANCO[nome] = time.time() + segundos
+    mins = segundos // 60
+    log(f"[{nome}] 🏦 BANCO por {mins} min (conta descansa)")
+
+
 async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
     """Um agente = uma conta. Corre até a fila esvaziar ou a conta cair."""
     login_res = None
@@ -54,11 +87,17 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
             try:
                 # login (uma vez por conta; re-login se a sessão caiu)
                 if login_res is None:
+                    # conta no banco? devolve o job e espera
+                    espera = _no_banco(nome)
+                    if espera > 0:
+                        log(f"[{nome}] 🏦 no banco ({espera//60} min restantes) — devolvo {job.id}")
+                        await fila.devolver(job, f"banco: {espera}s")
+                        await asyncio.sleep(min(espera, 60))   # dorme no máx 1 min, depois reavalia
+                        continue
                     log(f"[{nome}] 🔑 login…")
                     login_res = await asyncio.to_thread(vfs.login, conta_cfg,
                                                         lambda m: log(f"[{nome}] {m}"))
                     if not login_res.get("ok"):
-                        # login falhou: pode ser captcha/otp transitório -> job volta, conta tenta de novo depois
                         err = login_res.get("erro", "?")
                         etapa = login_res.get("etapa", "?")
                         status = login_res.get("status", "?")
@@ -67,10 +106,16 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
                         if raw:
                             log(f"[{nome}]    resposta: {raw}")
                         await fila.devolver(job, f"login: {err}")
-                        # se for Cloudflare/sem-OTP, não vale insistir nesta conta
+                        # se for Cloudflare/sem-OTP, não vale insistir nesta conta de todo
                         if err.startswith(("CLOUDFLARE", "CONTA_SEM_OTP")):
                             log(f"[{nome}] ⛔ conta fora: {err}")
                             return
+                        # rate-limit? vai para o banco (pausa temporária, volta depois)
+                        combinado = f"{err} {raw} {status}"
+                        secs = _tempo_banco(combinado)
+                        if secs > 0:
+                            _por_no_banco(nome, secs, log)
+                            # não bloqueamos aqui — o próximo ciclo do while vai verificar _no_banco
                         login_res = None
                         await asyncio.sleep(3)
                         continue
