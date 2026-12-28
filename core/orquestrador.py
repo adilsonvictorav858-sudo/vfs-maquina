@@ -59,10 +59,17 @@ async def _agente(nome, conta_cfg, fila, gov, facial_fn, opts, log):
                                                         lambda m: log(f"[{nome}] {m}"))
                     if not login_res.get("ok"):
                         # login falhou: pode ser captcha/otp transitório -> job volta, conta tenta de novo depois
-                        await fila.devolver(job, f"login: {login_res.get('erro')}")
+                        err = login_res.get("erro", "?")
+                        etapa = login_res.get("etapa", "?")
+                        status = login_res.get("status", "?")
+                        raw = (login_res.get("raw") or "")[:150]
+                        log(f"[{nome}] ❌ login falhou ({etapa}, HTTP {status}): {err}")
+                        if raw:
+                            log(f"[{nome}]    resposta: {raw}")
+                        await fila.devolver(job, f"login: {err}")
                         # se for Cloudflare/sem-OTP, não vale insistir nesta conta
-                        if login_res.get("erro", "").startswith(("CLOUDFLARE", "CONTA_SEM_OTP")):
-                            log(f"[{nome}] ⛔ conta fora: {login_res.get('erro')}")
+                        if err.startswith(("CLOUDFLARE", "CONTA_SEM_OTP")):
+                            log(f"[{nome}] ⛔ conta fora: {err}")
                             return
                         login_res = None
                         await asyncio.sleep(3)
