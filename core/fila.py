@@ -140,16 +140,28 @@ class Fila:
 
     # ---- claim atómico -----------------------------------------------------
     async def pegar(self):
-        """Devolve o próximo job pendente (marca em_curso), ou None se não há mais."""
-        async with self._lock:
-            while self._pendentes:
-                jid = self._pendentes.pop(0)
-                job = self.jobs[jid]
-                if job.estado == "pendente":
-                    job.estado = "em_curso"
-                    job.tentativas += 1
-                    return job
-            return None
+        """Devolve o próximo job pendente (marca em_curso), ou None quando REALMENTE
+        não há mais trabalho (nenhum pendente E nenhum em_curso).
+
+        Se a fila está vazia MAS há jobs em_curso que podem falhar e voltar, ESPERA
+        — assim os agentes extra (06-09) não saem cedo demais quando os outros ainda
+        estão a processar. Só devolve None quando todos os jobs são 'feito' ou 'falhou'.
+        """
+        while True:
+            async with self._lock:
+                while self._pendentes:
+                    jid = self._pendentes.pop(0)
+                    job = self.jobs[jid]
+                    if job.estado == "pendente":
+                        job.estado = "em_curso"
+                        job.tentativas += 1
+                        return job
+                # fila vazia. Há jobs em_curso que podem falhar e voltar?
+                em_curso = sum(1 for j in self.jobs.values() if j.estado == "em_curso")
+                if em_curso == 0:
+                    return None   # acabou mesmo
+            # há jobs em_curso — espera que algum caia de volta à fila
+            await asyncio.sleep(1)
 
     async def concluir(self, job, resultado):
         async with self._lock:
