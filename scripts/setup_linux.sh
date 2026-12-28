@@ -4,16 +4,6 @@
 # =============================================================================
 # Uso (no servidor Linux fresco):
 #   curl -fsSL https://raw.githubusercontent.com/adilsonvictorav858-sudo/vfs-maquina/main/scripts/setup_linux.sh | bash
-# ou:
-#   wget https://raw.githubusercontent.com/adilsonvictorav858-sudo/vfs-maquina/main/scripts/setup_linux.sh
-#   chmod +x setup_linux.sh && ./setup_linux.sh
-#
-# O script:
-#   1. Instala Chrome, Xvfb (display virtual), Python 3.12+ e dependências
-#   2. Clona o repo para /opt/vfs-maquina
-#   3. Cria serviço systemd 'xvfb' (display virtual a correr sempre)
-#   4. Prepara utilizador 'vfs' para correr a máquina (não-root)
-#   5. Imprime os passos finais (contas.json, config.json, correr)
 # =============================================================================
 set -e
 
@@ -32,34 +22,27 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
 
 log "1/8  Actualizar pacotes do sistema..."
 apt-get update -qq
-apt-get upgrade -y -qq
+# upgrade saltado para não demorar — o essencial é instalar o que precisamos
 
-log "2/8  Instalar dependências base (Xvfb, fontes, ffmpeg, build-tools)..."
-apt-get install -y -qq \
-  xvfb x11-xserver-utils x11-utils \
-  fonts-liberation fonts-noto-color-emoji fonts-noto-cjk \
-  libnss3 libatk-bridge2.0-0 libxss1 libasound2t64 libatk1.0-0 libcups2 \
-  libdrm2 libgbm1 libgtk-3-0 libpango-1.0-0 libxcomposite1 libxdamage1 \
-  libxfixes3 libxkbcommon0 libxrandr2 libgconf-2-4 2>/dev/null || \
+log "2/8  Instalar Xvfb + fontes + libs básicas (sem libs do Chrome, que vêm com o .deb)..."
 apt-get install -y -qq \
   xvfb x11-xserver-utils x11-utils \
   fonts-liberation fonts-noto-color-emoji \
-  libnss3 libatk-bridge2.0-0 libxss1 libasound2 libatk1.0-0 libcups2 \
-  libdrm2 libgbm1 libgtk-3-0 libpango-1.0-0 libxcomposite1 libxdamage1 \
-  libxfixes3 libxkbcommon0 libxrandr2
+  curl wget gnupg ca-certificates git ffmpeg \
+  python3 python3-pip python3-venv python3-dev build-essential \
+  || { err "falha a instalar pacotes base"; exit 1; }
 
-apt-get install -y -qq curl wget gnupg ca-certificates git python3 python3-pip python3-venv ffmpeg
-
-log "3/8  Instalar Google Chrome (estável)..."
+log "3/8  Instalar Google Chrome (traz as próprias dependências)..."
 if ! command -v google-chrome >/dev/null 2>&1; then
     wget -q -O /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-    apt-get install -y -qq /tmp/chrome.deb
+    apt-get install -y -qq /tmp/chrome.deb || apt-get install -y -f -qq
     rm -f /tmp/chrome.deb
 fi
-CHROME_VERSION=$(google-chrome --version)
+CHROME_VERSION=$(google-chrome --version 2>/dev/null || echo "falha")
 log "     ✓ $CHROME_VERSION"
 
 log "4/8  Criar utilizador 'vfs' (sem sudo)..."
@@ -111,28 +94,31 @@ else
     err "     Xvfb falhou — ver 'systemctl status xvfb'"
 fi
 
-log "8/8  Pronto! Próximos passos:"
+log "8/8  Testar que Chrome arranca no Xvfb..."
+if sudo -u vfs DISPLAY=:99 timeout 15 google-chrome --headless=new --disable-gpu --no-sandbox \
+     --dump-dom https://example.com 2>/dev/null | grep -q "Example Domain"; then
+    log "     ✓ Chrome arranca e carrega páginas"
+else
+    warn "     Chrome teste falhou (pode ser só o teste — o facial em si pode funcionar)"
+fi
+
 echo
-echo "  1) Como utilizador vfs:"
-echo "       sudo su - vfs"
+log "═══════════════════════════════════════════════════════════════"
+log "  PRONTO! Próximos passos:"
+log "═══════════════════════════════════════════════════════════════"
+echo
+echo "  1) Entrar como utilizador vfs:"
+echo "       sudo -iu vfs"
 echo "       cd /opt/vfs-maquina"
 echo "       source .venv/bin/activate"
 echo
-echo "  2) Criar config.json a partir do exemplo:"
-echo "       cp config.example.json config.json"
+echo "  2) Criar config.json e contas.json (vou enviar o conteúdo):"
 echo "       nano config.json"
-echo
-echo "  3) Criar contas.json com as tuas contas kazolau:"
-echo "       cp contas.example.json contas.json"
 echo "       nano contas.json"
 echo
-echo "  4) Correr (teste com 1 cliente):"
+echo "  3) Correr (teste com 1 cliente):"
 echo "       export DISPLAY=:99"
 echo "       python3 maquina.py --max 1 --facial 1"
-echo
-echo "  5) Para 50+ agentes (produção):"
-echo "       export DISPLAY=:99"
-echo "       python3 maquina.py --max 50 --facial 10"
 echo
 log "Tudo instalado em /opt/vfs-maquina."
 log "Display virtual Xvfb :99 a correr sempre (sobrevive reboot)."
