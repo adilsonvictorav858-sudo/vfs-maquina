@@ -98,10 +98,14 @@ def main():
         modo_janela = "visivel"
     elif "--minimizada" in args:
         modo_janela = "minimizada"
+    elif "--fantasma" in args:
+        modo_janela = "fantasma"
     elif "--headless" in args:
         modo_janela = "headless"
     else:
-        modo_janela = "fantasma"
+        # Por omissão: VISÍVEL (é o único que GARANTIDAMENTE passa a Azure).
+        # Para escondido, instala um HDMI dummy plug ou usa Linux+Xvfb na cloud.
+        modo_janela = "visivel"
     base.setdefault("facial", {})["modo_janela"] = modo_janela
     for c in contas:
         c.setdefault("facial", {})["modo_janela"] = modo_janela

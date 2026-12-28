@@ -188,17 +188,8 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
         args += ["--headless=new", "--disable-gpu-vsync", "--mute-audio", "--hide-scrollbars"]
         modo_tag = "HEADLESS (atenção: a Azure deteta → DENIED)"
     elif modo == "fantasma":
-        # Janela REAL aberta normalmente no ecrã (Chrome pensa que está visível e
-        # renderiza a 100% → passa a Azure), mas depois de abrir fazemos 3 coisas via
-        # Windows API para a tornar INVISÍVEL ao utilizador:
-        #   1. Alpha=0 (totalmente transparente) via SetLayeredWindowAttributes
-        #   2. Mandar para o FUNDO (HWND_BOTTOM) → por baixo de todas as outras
-        #   3. Marcar como TOOLWINDOW → desaparece da barra de tarefas
-        # Para o Chrome a janela continua "visible" (IsWindowVisible=true) e renderiza
-        # com GPU + compositing reais, como a visível que PASSA. Zero driver, zero
-        # config global, zero quebra em pipeline nenhum.
         args += ["--mute-audio"]
-        modo_tag = "FANTASMA (transparente, no fundo, sem taskbar — render REAL)"
+        modo_tag = "FANTASMA (⚠ alpha=0 + fundo → Azure deteta FPS baixo, não usar)"
     elif modo == "visivel":
         modo_tag = "VISÍVEL (janela no ecrã)"
     elif modo == "minimizada":
