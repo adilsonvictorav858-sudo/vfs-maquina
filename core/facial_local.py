@@ -206,11 +206,26 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
         # LINUX: Chrome renderiza DENTRO de Xvfb (display virtual), 100% invisível, render REAL.
         # Requer: Xvfb a correr no $DISPLAY (ex: :99) ANTES deste processo.
         # setup_linux.sh instala + cria serviço systemd 'xvfb' que mantém :99 sempre vivo.
+        #
+        # Em servidores sem GPU física, o Chrome DESACTIVA WebGL por omissão (blocklist).
+        # O SDK Azure Face PRECISA de WebGL para a liveness (threejs renderer) → se não
+        # tiver WebGL, devolve resultId zeros e a VFS nega. Forçamos SwiftShader (WebGL
+        # por software) com as flags abaixo. Também ignoramos a blocklist do Chrome.
         args += ["--mute-audio",
-                 "--no-sandbox",            # necessário em container/root
-                 "--disable-dev-shm-usage", # evita /dev/shm pequeno (contentores)
-                 "--disable-gpu-sandbox"]
-        modo_tag = f"XVFB (display virtual {os.environ.get('DISPLAY', ':99')} — render REAL, invisível)"
+                 "--no-sandbox",                     # necessário em container/root
+                 "--disable-dev-shm-usage",          # evita /dev/shm pequeno
+                 # --- forçar WebGL via SwiftShader (CPU) ---
+                 "--use-gl=angle",
+                 "--use-angle=swiftshader",
+                 "--enable-unsafe-swiftshader",      # Chrome 120+ precisa disto
+                 "--ignore-gpu-blocklist",
+                 "--enable-webgl",
+                 "--enable-webgl2-compute-context",
+                 # --- desligar features que não existem em server headless ---
+                 "--disable-features=VizDisplayCompositor,UseChromeOSDirectVideoDecoder",
+                 "--disable-breakpad",
+                 "--no-crashpad"]
+        modo_tag = f"XVFB (display virtual {os.environ.get('DISPLAY', ':99')} + WebGL SwiftShader)"
     else:
         modo_tag = f"MODO '{modo}' desconhecido — tratado como visível"
     log(f"   [local] a lançar Chrome {modo_tag} (subprocess, sem controlo): {os.path.basename(chrome)}")

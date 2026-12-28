@@ -34,6 +34,8 @@ apt-get install -y -qq \
   fonts-liberation fonts-noto-color-emoji \
   curl wget gnupg ca-certificates git ffmpeg \
   python3 python3-pip python3-venv python3-dev build-essential \
+  dbus dbus-x11 \
+  libgl1-mesa-dri libglx-mesa0 libglu1-mesa mesa-utils \
   || { err "falha a instalar pacotes base"; exit 1; }
 
 log "3/8  Instalar Google Chrome (traz as próprias dependências)..."
