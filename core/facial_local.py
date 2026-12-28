@@ -169,7 +169,11 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
     #   "headless"             → --headless=new (NÃO usar: a Azure deteta, dá sempre DENIED).
     modo = fcfg.get("modo_janela")
     if modo is None:
-        modo = "headless" if fcfg.get("headless") is True else "minimizada"
+        # Default depende do SO: Linux usa Xvfb (render REAL, invisível), Windows usa visível
+        if os.name == "nt":
+            modo = "headless" if fcfg.get("headless") is True else "visivel"
+        else:
+            modo = "xvfb"
     # UA normal (sem "HeadlessChrome", que seria detectável). Usa o da sessão API se existir.
     _sess = (cfg.get("_login_res") or {}).get("sessao") if isinstance(cfg.get("_login_res"), dict) else None
     ua_normal = (getattr(_sess, "user_agent", None)
@@ -198,10 +202,23 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
     elif modo == "escondida" or modo == "monitor_virtual":
         args += ["--window-position=-32000,-32000", "--mute-audio"]
         modo_tag = "ESCONDIDA (⚠ só com monitor virtual, que quebra tudo)"
+    elif modo == "xvfb":
+        # LINUX: Chrome renderiza DENTRO de Xvfb (display virtual), 100% invisível, render REAL.
+        # Requer: Xvfb a correr no $DISPLAY (ex: :99) ANTES deste processo.
+        # setup_linux.sh instala + cria serviço systemd 'xvfb' que mantém :99 sempre vivo.
+        args += ["--mute-audio",
+                 "--no-sandbox",            # necessário em container/root
+                 "--disable-dev-shm-usage", # evita /dev/shm pequeno (contentores)
+                 "--disable-gpu-sandbox"]
+        modo_tag = f"XVFB (display virtual {os.environ.get('DISPLAY', ':99')} — render REAL, invisível)"
     else:
         modo_tag = f"MODO '{modo}' desconhecido — tratado como visível"
     log(f"   [local] a lançar Chrome {modo_tag} (subprocess, sem controlo): {os.path.basename(chrome)}")
-    proc = subprocess.Popen(args)
+    # No modo xvfb forçamos DISPLAY do ambiente (ou :99 por omissão).
+    env = os.environ.copy()
+    if modo == "xvfb":
+        env.setdefault("DISPLAY", ":99")
+    proc = subprocess.Popen(args, env=env)
 
     # ── TORNAR FANTASMA via Windows API (depois de a janela ter aparecido) ──
     if modo == "fantasma" and os.name == "nt":

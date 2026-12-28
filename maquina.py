@@ -100,12 +100,18 @@ def main():
         modo_janela = "minimizada"
     elif "--fantasma" in args:
         modo_janela = "fantasma"
+    elif "--xvfb" in args:
+        modo_janela = "xvfb"
     elif "--headless" in args:
         modo_janela = "headless"
     else:
-        # Por omissão: VISÍVEL (é o único que GARANTIDAMENTE passa a Azure).
-        # Para escondido, instala um HDMI dummy plug ou usa Linux+Xvfb na cloud.
-        modo_janela = "visivel"
+        # Auto-detect por SO:
+        #  - Linux   → xvfb   (display virtual real, invisível, render 100%)
+        #  - Windows → visivel (único que GARANTIDAMENTE passa a Azure sem hardware)
+        if os.name == "nt":
+            modo_janela = "visivel"
+        else:
+            modo_janela = "xvfb"
     base.setdefault("facial", {})["modo_janela"] = modo_janela
     for c in contas:
         c.setdefault("facial", {})["modo_janela"] = modo_janela
