@@ -187,45 +187,80 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
     if modo == "headless":
         args += ["--headless=new", "--disable-gpu-vsync", "--mute-audio", "--hide-scrollbars"]
         modo_tag = "HEADLESS (atenção: a Azure deteta → DENIED)"
-    elif modo == "minimizada":
-        # Janela REAL mas abre MINIMIZADA (barra de tarefas, não aparece no ecrã).
-        # O Chrome continua a renderizar porque metemos --disable-renderer-backgrounding
-        # e --disable-backgrounding-occluded-windows. É a mesma render path que a visível
-        # que PASSA, só que a janela não ocupa o teu ecrã. Não precisa de driver nenhum.
-        args += ["--start-minimized", "--mute-audio"]
-        modo_tag = "MINIMIZADA (barra de tarefas, render REAL como visível)"
+    elif modo == "fantasma":
+        # Janela REAL aberta normalmente no ecrã (Chrome pensa que está visível e
+        # renderiza a 100% → passa a Azure), mas depois de abrir fazemos 3 coisas via
+        # Windows API para a tornar INVISÍVEL ao utilizador:
+        #   1. Alpha=0 (totalmente transparente) via SetLayeredWindowAttributes
+        #   2. Mandar para o FUNDO (HWND_BOTTOM) → por baixo de todas as outras
+        #   3. Marcar como TOOLWINDOW → desaparece da barra de tarefas
+        # Para o Chrome a janela continua "visible" (IsWindowVisible=true) e renderiza
+        # com GPU + compositing reais, como a visível que PASSA. Zero driver, zero
+        # config global, zero quebra em pipeline nenhum.
+        args += ["--mute-audio"]
+        modo_tag = "FANTASMA (transparente, no fundo, sem taskbar — render REAL)"
     elif modo == "visivel":
         modo_tag = "VISÍVEL (janela no ecrã)"
+    elif modo == "minimizada":
+        args += ["--start-minimized", "--mute-audio"]
+        modo_tag = "MINIMIZADA (⚠ Chrome reduz framerate quando minimizado → risco DENIED)"
     elif modo == "escondida" or modo == "monitor_virtual":
-        # Mantido só por compatibilidade. NÃO USAR — quebra o Chrome globalmente.
         args += ["--window-position=-32000,-32000", "--mute-audio"]
-        modo_tag = "ESCONDIDA (⚠ só funciona com monitor virtual, e isso quebra tudo)"
+        modo_tag = "ESCONDIDA (⚠ só com monitor virtual, que quebra tudo)"
     else:
-        modo_tag = f"MODO DESCONHECIDO '{modo}' — tratado como visível"
+        modo_tag = f"MODO '{modo}' desconhecido — tratado como visível"
     log(f"   [local] a lançar Chrome {modo_tag} (subprocess, sem controlo): {os.path.basename(chrome)}")
     proc = subprocess.Popen(args)
 
-    # Reforço do minimizado: no Windows, SW_MINIMIZE em todas as janelas do processo
-    # 1 segundo depois de abrir, para o caso do --start-minimized ser ignorado pelo
-    # perfil novo (acontece em Chrome 120+).
-    if modo == "minimizada" and os.name == "nt":
-        def _minimiza_depois():
+    # ── TORNAR FANTASMA via Windows API (depois de a janela ter aparecido) ──
+    if modo == "fantasma" and os.name == "nt":
+        def _tornar_fantasma():
             try:
                 import ctypes, time as _t
-                _t.sleep(1.2)
+                _t.sleep(1.5)                     # esperar a janela aparecer
                 user32 = ctypes.windll.user32
+
+                # constantes Win32
+                GWL_EXSTYLE       = -20
+                WS_EX_LAYERED     = 0x00080000    # permite SetLayeredWindowAttributes
+                WS_EX_TOOLWINDOW  = 0x00000080    # desaparece da barra de tarefas
+                WS_EX_NOACTIVATE  = 0x08000000    # não rouba focus
+                LWA_ALPHA         = 2
+                HWND_BOTTOM       = 1
+                SWP_NOMOVE        = 0x0002
+                SWP_NOSIZE        = 0x0001
+                SWP_NOACTIVATE    = 0x0010
+
+                # tipos correctos
+                user32.GetWindowLongW.restype = ctypes.c_long
+                user32.SetWindowLongW.restype = ctypes.c_long
+                user32.SetLayeredWindowAttributes.restype = ctypes.c_int
+                user32.SetWindowPos.restype = ctypes.c_int
+
+                tornadas = [0]
                 def _cb(hwnd, _):
                     try:
                         pid = ctypes.c_ulong(0)
                         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
                         if pid.value == proc.pid and user32.IsWindowVisible(hwnd):
-                            user32.ShowWindow(hwnd, 6)   # SW_MINIMIZE
+                            # 1) marcar LAYERED + TOOLWINDOW + NOACTIVATE
+                            cur = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+                            user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                                                  cur | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+                            # 2) alpha = 0 → completamente transparente
+                            user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA)
+                            # 3) mandar para o fundo (não rouba focus a nada)
+                            user32.SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
+                            tornadas[0] += 1
                     except Exception: pass
                     return 1
                 WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
                 user32.EnumWindows(WNDENUMPROC(_cb), 0)
-            except Exception: pass
-        threading.Thread(target=_minimiza_depois, daemon=True).start()
+                log(f"   [local] fantasma: {tornadas[0]} janela(s) transparentes+no fundo")
+            except Exception as e:
+                log(f"   [local] fantasma erro: {e}")
+        threading.Thread(target=_tornar_fantasma, daemon=True).start()
 
     # esperar o veredicto do SDK (/done) ou timeout
     timeout_s = int(fcfg.get("timeout_ms", 120000)) / 1000.0

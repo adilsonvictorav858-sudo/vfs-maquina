@@ -88,17 +88,20 @@ def main():
         return
 
     # facial: Caminho A — Chrome local por subprocess (sem Playwright/CDP).
-    # MODO DA JANELA (por omissão: "minimizada" — barra de tarefas, não ocupa ecrã,
-    # continua a renderizar porque o Chrome tem anti-backgrounding):
-    #   --visivel   → janela no ecrã (debug)
-    #   --headless  → NÃO USAR (Azure deteta → DENIED)
-    #   (default)   → MINIMIZADA (invisível, renderiza bem, sem precisar de driver)
+    # MODO DA JANELA (por omissão: "fantasma" — janela real transparente, no fundo,
+    # sem taskbar. O Chrome pensa que está visível e renderiza a 100%, mas tu não vês):
+    #   --visivel      → janela no ecrã (debug)
+    #   --minimizada   → barra de tarefas (⚠ Chrome reduz framerate → risco DENIED)
+    #   --headless     → NÃO USAR (Azure deteta → DENIED)
+    #   (default)      → FANTASMA (transparente + fundo + sem taskbar, render REAL)
     if "--visivel" in args:
         modo_janela = "visivel"
+    elif "--minimizada" in args:
+        modo_janela = "minimizada"
     elif "--headless" in args:
         modo_janela = "headless"
     else:
-        modo_janela = "minimizada"
+        modo_janela = "fantasma"
     base.setdefault("facial", {})["modo_janela"] = modo_janela
     for c in contas:
         c.setdefault("facial", {})["modo_janela"] = modo_janela
