@@ -159,14 +159,17 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
     # Chrome NORMAL (subprocess) — perfil temporário, SEM flags de automação
     perfil = tempfile.mkdtemp(prefix="vfs_chrome_")
     # MODO DA JANELA:
-    #   "escondida" (default) → janela REAL (GPU verdadeira, renderiza como a visível que
-    #                           PASSA) mas posicionada FORA DO ECRÃ → invisível. É o que o
-    #                           Adilson pediu: invisível, mas pelo método que passa.
-    #   "visivel"             → janela normal no ecrã (debug).
-    #   "headless"            → --headless=new (NÃO usar: a Azure deteta, dá sempre DENIED).
+    #   "minimizada" (default) → janela REAL (GPU verdadeira, renderiza como a visível que
+    #                             PASSA) mas aberta MINIMIZADA (–start-minimized) e enviada
+    #                             para fora com SW_MINIMIZE logo a seguir. Fica na barra de
+    #                             tarefas, não te ocupa ecrã, e continua a renderizar porque
+    #                             o Chrome tem --disable-renderer-backgrounding.
+    #   "visivel"              → janela normal no ecrã (debug / confirmação).
+    #   "monitor_virtual"      → requer driver virtual instalado (NÃO usar: quebra o Chrome).
+    #   "headless"             → --headless=new (NÃO usar: a Azure deteta, dá sempre DENIED).
     modo = fcfg.get("modo_janela")
     if modo is None:
-        modo = "headless" if fcfg.get("headless") is True else "escondida"
+        modo = "headless" if fcfg.get("headless") is True else "minimizada"
     # UA normal (sem "HeadlessChrome", que seria detectável). Usa o da sessão API se existir.
     _sess = (cfg.get("_login_res") or {}).get("sessao") if isinstance(cfg.get("_login_res"), dict) else None
     ua_normal = (getattr(_sess, "user_agent", None)
@@ -184,25 +187,45 @@ def _correr_liveness_local(auth_token, face_path, cfg, log):
     if modo == "headless":
         args += ["--headless=new", "--disable-gpu-vsync", "--mute-audio", "--hide-scrollbars"]
         modo_tag = "HEADLESS (atenção: a Azure deteta → DENIED)"
-    elif modo == "escondida":
-        # janela REAL no MONITOR VIRTUAL (um ecrã que existe para o Chrome mas tu não vês).
-        # Renderiza a sério (GPU + compositing verdadeiros, como a visível que PASSA), mas
-        # invisível. Se não houver monitor virtual, cai para -32000 (que NÃO passa — avisa).
-        pos = fcfg.get("janela_pos")   # "x,y" manual, se quiseres forçar
-        if not pos:
-            sec = _monitor_secundario()
-            if sec:
-                pos = f"{sec[0]},{sec[1]}"
-        if pos:
-            args += [f"--window-position={pos}", "--window-size=1180,860", "--mute-audio"]
-            modo_tag = f"ESCONDIDA no monitor virtual ({pos}) — render REAL, invisível"
-        else:
-            args += ["--window-position=-32000,-32000", "--mute-audio"]
-            modo_tag = "ESCONDIDA fora do ecrã (⚠ SEM monitor virtual → vai dar DENIED; instala o driver)"
-    else:
+    elif modo == "minimizada":
+        # Janela REAL mas abre MINIMIZADA (barra de tarefas, não aparece no ecrã).
+        # O Chrome continua a renderizar porque metemos --disable-renderer-backgrounding
+        # e --disable-backgrounding-occluded-windows. É a mesma render path que a visível
+        # que PASSA, só que a janela não ocupa o teu ecrã. Não precisa de driver nenhum.
+        args += ["--start-minimized", "--mute-audio"]
+        modo_tag = "MINIMIZADA (barra de tarefas, render REAL como visível)"
+    elif modo == "visivel":
         modo_tag = "VISÍVEL (janela no ecrã)"
+    elif modo == "escondida" or modo == "monitor_virtual":
+        # Mantido só por compatibilidade. NÃO USAR — quebra o Chrome globalmente.
+        args += ["--window-position=-32000,-32000", "--mute-audio"]
+        modo_tag = "ESCONDIDA (⚠ só funciona com monitor virtual, e isso quebra tudo)"
+    else:
+        modo_tag = f"MODO DESCONHECIDO '{modo}' — tratado como visível"
     log(f"   [local] a lançar Chrome {modo_tag} (subprocess, sem controlo): {os.path.basename(chrome)}")
     proc = subprocess.Popen(args)
+
+    # Reforço do minimizado: no Windows, SW_MINIMIZE em todas as janelas do processo
+    # 1 segundo depois de abrir, para o caso do --start-minimized ser ignorado pelo
+    # perfil novo (acontece em Chrome 120+).
+    if modo == "minimizada" and os.name == "nt":
+        def _minimiza_depois():
+            try:
+                import ctypes, time as _t
+                _t.sleep(1.2)
+                user32 = ctypes.windll.user32
+                def _cb(hwnd, _):
+                    try:
+                        pid = ctypes.c_ulong(0)
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                        if pid.value == proc.pid and user32.IsWindowVisible(hwnd):
+                            user32.ShowWindow(hwnd, 6)   # SW_MINIMIZE
+                    except Exception: pass
+                    return 1
+                WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+                user32.EnumWindows(WNDENUMPROC(_cb), 0)
+            except Exception: pass
+        threading.Thread(target=_minimiza_depois, daemon=True).start()
 
     # esperar o veredicto do SDK (/done) ou timeout
     timeout_s = int(fcfg.get("timeout_ms", 120000)) / 1000.0

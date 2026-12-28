@@ -88,14 +88,17 @@ def main():
         return
 
     # facial: Caminho A — Chrome local por subprocess (sem Playwright/CDP).
-    # MODO DA JANELA: "escondida" (default, invisível mas GPU real = passa), "visivel"
-    # (debug), "headless" (NÃO — a Azure deteta). Só se vê janela com --visivel.
+    # MODO DA JANELA (por omissão: "minimizada" — barra de tarefas, não ocupa ecrã,
+    # continua a renderizar porque o Chrome tem anti-backgrounding):
+    #   --visivel   → janela no ecrã (debug)
+    #   --headless  → NÃO USAR (Azure deteta → DENIED)
+    #   (default)   → MINIMIZADA (invisível, renderiza bem, sem precisar de driver)
     if "--visivel" in args:
         modo_janela = "visivel"
     elif "--headless" in args:
         modo_janela = "headless"
     else:
-        modo_janela = "escondida"
+        modo_janela = "minimizada"
     base.setdefault("facial", {})["modo_janela"] = modo_janela
     for c in contas:
         c.setdefault("facial", {})["modo_janela"] = modo_janela
