@@ -1,0 +1,15 @@
+{
+  "_ajuda": "Uma linha por conta (agente). 1 conta = 1 proxy. Copia este ficheiro para contas.json e preenche com os teus dados.",
+  "contas": [
+    {
+      "label": "agente1",
+      "email": "a1@dominio.site",
+      "proxy": "http://user:pass@host:port"
+    },
+    {
+      "label": "agente2",
+      "email": "a2@dominio.site",
+      "proxy": "http://user:pass@host:port"
+    }
+  ]
+}

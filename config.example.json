@@ -1,0 +1,28 @@
+{
+  "email": "teu@email.site",
+  "password": "A_TUA_PASSWORD",
+  "missioncode": "prt",
+  "countrycode": "moz",
+  "route": "moz/en/prt",
+  "proxy": "http://user:pass@host:port",
+  "cskStr": "OBTÉM_DO_SITE_VFS_(chave_publica_RSA)",
+  "captcha": {
+    "provider": "capsolver",
+    "key": "CAP-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+    "cf_clearance": false,
+    "cfURL": "https://visa.vfsglobal.com/moz/en/prt/login"
+  },
+  "centerCode": "POMP",
+  "visaCategoryCode": "",
+  "facial": {
+    "pool": 5,
+    "debug": true,
+    "chromePath": "",
+    "timeout_ms": 75000,
+    "_ajuda": "Usa o SDK REAL da VFS embutido em core/facial_sdk (não precisa de CDN). pool=quantos browsers em simultaneo; debug=mostra a consola do browser; chromePath=caminho do chrome.exe se o chromium do playwright não estiver instalado (vazio=usa o do playwright); timeout_ms=tempo máximo da liveness. sdkDir/sdkUrl só para casos especiais."
+  },
+  "maquina": {
+    "max_simultaneos": 20,
+    "_ajuda": "quantas contas trabalham ao mesmo tempo (governador de ritmo)"
+  }
+}

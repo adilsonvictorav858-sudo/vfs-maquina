@@ -1,0 +1,36 @@
+# ── Segredos (NUNCA vão para o repo) ─────────────────
+config.json
+contas.json
+proxies.txt
+proxies_*.txt
+estado.json
+run.txt
+maquina.txt
+replay.txt
+captura_blob_aprovado.json
+
+# ── Pastas de trabalho privadas ───────────────────────
+passaportes/
+_debug_facial/
+_captura/
+
+# ── Caches Python ──────────────────────────────────────
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# ── Capturas de teste ─────────────────────────────────
+/tmp/
+*.har
+*.har.zip
+*.pem
+*.key
+
+# ── Editor ────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+.DS_Store

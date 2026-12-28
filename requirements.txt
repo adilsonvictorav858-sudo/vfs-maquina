@@ -1,0 +1,7 @@
+curl_cffi>=0.7
+asyncio
+PyJWT>=2.0
+cryptography
+# Opcionais (conforme módulos):
+# playwright>=1.40   # só se usares o facial.py antigo
+# requests          # só para scripts auxiliares
