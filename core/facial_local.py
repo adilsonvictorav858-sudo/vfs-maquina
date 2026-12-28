@@ -359,6 +359,8 @@ async def verificar(login_res, cfg, prep, job, log=print):
                     ultimo = f"VFS negou ({status})"; negou = True
                     break
         log(f"   facial: {ultimo} — próxima cara se houver")
-    # TODAS as caras esgotadas → FATAL: o cliente fica fora da fila (precisa de nova cara/vídeo).
-    # Sem isto, a fila devolvia o cliente a outro agente e repetia-se a cara denied infinitamente.
-    return {"ok": False, "erro": ultimo, "fatal": True}
+    # TODAS as caras desta conta falharam → NÃO é fatal: outra conta pode tentar
+    # (proxy/IP/estado diferente podem fazer a Azure aceitar). A fila tem max_tentativas=8
+    # como protecção contra loops infinitos; se todas as contas falharem o cliente é
+    # marcado "falhou" pela fila (não aqui).
+    return {"ok": False, "erro": ultimo, "fatal": False}

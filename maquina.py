@@ -80,7 +80,10 @@ def main():
         return
 
     fila = F.Fila(pasta, CATEGORIAS, estado_path=os.path.join(AQUI, "estado.json"))
-    avisos = fila.carregar(max_tentativas=8)
+    # max_tentativas = pelo menos 1 por cada conta + 50% de margem (p/ caras alternativas)
+    _mt = max(8, int(len(contas) * 1.5))
+    avisos = fila.carregar(max_tentativas=_mt)
+    print(f"🧪 cada cliente pode ser tentado até {_mt} vezes (contas={len(contas)})")
     for a in avisos:
         print("⚠️ ", a)
     if not fila.jobs:
